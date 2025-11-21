@@ -1,14 +1,15 @@
 mod config;
 mod l3;
 mod l4;
-mod raw_socket;
 mod tun;
 mod interface;
+mod physical;
+mod packet;
+use libc::IFF_LOOPBACK;
 use log::debug;
 use tokio::join;
 use tun::TunDevice;
-
-use crate::raw_socket::RawSocket;
+use physical::PhysicalDevice;
 
 #[tokio::main]
 async fn main() {
@@ -20,11 +21,38 @@ async fn main() {
             panic!("failed to create tun device: {}", e);
         }
     };
-    let socket = raw_socket::RawSocket::new("");
-    let tun_interface = interface::Interface::<TunDevice>::from_tun(tun_dev);
-    let raw_socket_interface = interface::Interface::<RawSocket>::from_raw_socket(socket);
-    join!(
-        tun_interface.handle(),
-        raw_socket_interface.handle()
-    );
+    PhysicalDevice::list_interfaces().iter().for_each(|iface| {
+        debug!("found interface: {} - {:?} - {:x}", iface.name, iface.mac, iface.flags);
+        iface.ips.iter().for_each(|ip| {
+            debug!("  ip: {}", ip);
+        });
+    });
+    let physical_device = PhysicalDevice::new("wlp2s0").unwrap();
+//    let physical_interface = interface::Interface::<PhysicalDevice>::from_physical(physical_device);
+//    let tun_interface = interface::Interface::<TunDevice>::from_tun(tun_dev);
+//    join!(
+//        tun_interface.handle(&physical_interface),
+//        physical_interface.handle(&tun_interface)
+//    );
+    loop{
+        let packet = physical_device.recv_packet().await.unwrap();
+        match packet {
+            crate::packet::IpPacket::Ipv4(ipv4_pack) => {
+                debug!(
+                    "ipv4 packet: {:?} -> {:?}",
+                    ipv4_pack.get_source(),
+                    ipv4_pack.get_destination(),
+                );
+            },
+            crate::packet::IpPacket::Ipv6(_ipv6_pack) => {
+                debug!("ipv6 packet: {:?} -> {:?}",
+                    _ipv6_pack.get_source(),
+                    _ipv6_pack.get_destination(),
+                );
+            },
+            crate::packet::IpPacket::Other(raw_data) => {
+                debug!("raw packet received, len={}", raw_data);
+            }
+        }
+    }
 }
