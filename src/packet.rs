@@ -6,7 +6,7 @@ use pnet::packet::Packet;
 pub enum IpPacket {
     Ipv4(Ipv4Packet<'static>),
     Ipv6(Ipv6Packet<'static>),
-    Other(usize),
+    Other(Vec<u8>),
 }
 
 impl IpPacket {
@@ -17,17 +17,17 @@ impl IpPacket {
                     if let Some(ipv4_packet) = Ipv4Packet::owned(ethernet_packet.payload().to_vec()) {
                         return Some(IpPacket::Ipv4(ipv4_packet));
                     }else{
-                        return Some(IpPacket::Other(data.len()))
+                        return Some(IpPacket::Other(Vec::from(ethernet_packet.payload())));
                     }
                 }
                 pnet::packet::ethernet::EtherTypes::Ipv6 => {
                     if let Some(ipv6_packet) = Ipv6Packet::owned(ethernet_packet.payload().to_vec()) {
                         return Some(IpPacket::Ipv6(ipv6_packet));
                     }else{
-                        return Some(IpPacket::Other(data.len()));
+                        return Some(IpPacket::Other(Vec::from(ethernet_packet.payload())));
                     }
                 }
-                _ => return Some(IpPacket::Other(data.len())),
+                _ => return Some(IpPacket::Other(Vec::from(ethernet_packet.payload()))),
             }
         }
         None
@@ -38,7 +38,7 @@ impl IpPacket {
         } else if let Some(ipv6_packet) = Ipv6Packet::owned(data.to_vec()) {
             IpPacket::Ipv6(ipv6_packet)
         } else {
-            IpPacket::Other(data.len())
+            IpPacket::Other(data.to_vec())
         }
     }
 }

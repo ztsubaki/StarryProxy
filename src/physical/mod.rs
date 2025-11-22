@@ -75,33 +75,10 @@ impl PhysicalDevice {
             );
         }
     }
-    pub async fn get_ipv4_packets(&self) -> io::Result<pnet::packet::ipv4::Ipv4Packet<'static>> {
-        let rx = self.rx.clone();
+}
 
-        tokio::task::spawn_blocking(move || {
-            let mut rx_guard = rx.lock().unwrap();
-            loop {
-                match rx_guard.next() {
-                    Ok(packet) => {
-                        if let Some(ethernet_packet) = pnet::packet::ethernet::EthernetPacket::new(packet) {
-                            if ethernet_packet.get_ethertype() == pnet::packet::ethernet::EtherTypes::Ipv4 {
-                                if let Some(ipv4_packet) = pnet::packet::ipv4::Ipv4Packet::new(ethernet_packet.payload()) {
-                                    return Ok(Ipv4Packet::owned(ipv4_packet.packet().to_vec()).unwrap());
-                                }
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        error!("接收数据包失败: {}", e);
-                        return Err(io::Error::new(io::ErrorKind::Other, e.to_string()));
-                    }
-                }
-            }
-        })
-        .await
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?
-    }
-    pub async fn recv_packet(&self) -> io::Result<IpPacket> {
+impl InterfaceDevice for PhysicalDevice {
+    async fn recv(&self) -> io::Result<IpPacket> {
         let rx = self.rx.clone();
 
         tokio::task::spawn_blocking(move || {
@@ -115,47 +92,9 @@ impl PhysicalDevice {
             }
         }).await.unwrap_or_else(|e| Err(io::Error::new(io::ErrorKind::Other, e.to_string())))
     }
-}
 
-impl InterfaceDevice for PhysicalDevice {
-    async fn recv(&self, buffer: & mut [u8]) -> io::Result<usize> {
-        let rx = self.rx.clone();
-
-        match tokio::task::spawn_blocking(move || {
-            let mut rx_guard = rx.lock().unwrap();
-            match rx_guard.next() {
-                Ok(packet) => Ok(packet.to_vec()),
-                Err(e) => Err(e),
-            }
-        })
-        .await.map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?
-        {
-                Ok(packet) => {
-                    let len = packet.len();
-                    if len > buffer.len() {
-                        error!(
-                            "接收缓冲区太小: 需要 {} 字节，只有 {} 字节",
-                            len,
-                            buffer.len()
-                        );
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "缓冲区太小",
-                        ));
-                    }
-
-                    buffer[..len].copy_from_slice(&packet);
-                    debug!("从物理接口接收 {} 字节", len);
-                    Ok(len)
-                }
-                Err(e) => {
-                    error!("接收数据包失败: {}", e);
-                    Err(io::Error::new(io::ErrorKind::Other, e.to_string()))
-                }
-            }
-    }
-
-    async fn send(&self, buffer: &[u8]) -> io::Result<usize> {
+    async fn send(&self, buffer: &IpPacket) -> io::Result<usize> {
+        /*
         let tx = self.tx.clone();
         let data = buffer.to_vec();
         let len = data.len();
@@ -180,6 +119,9 @@ impl InterfaceDevice for PhysicalDevice {
         })
         .await
         .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?
+        Err(io::Error::new(io::ErrorKind::Other, "Not implemented"))
+    */
+        Err(io::Error::new(io::ErrorKind::Other, "Not implemented"))
     }
 }
 

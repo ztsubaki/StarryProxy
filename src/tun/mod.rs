@@ -1,9 +1,13 @@
 use ::tun::AsyncDevice;
 use crate::interface::{InterfaceDevice};
 use crate::packet::IpPacket;
+use std::sync::Mutex;
+use std::cell::RefCell;
+use pnet::packet::Packet;
 
 pub struct TunDevice {
-    dev: AsyncDevice,
+    dev: Mutex<AsyncDevice>,
+    buffer : RefCell<[u8; 2048]>, 
 }
 
 impl TunDevice {
@@ -17,25 +21,29 @@ impl TunDevice {
         });
         match tun::create_as_async(&config) {
             Ok(dev) => Ok(TunDevice {
-                dev,
+                dev: Mutex::new(dev),
+                buffer: RefCell::new([0u8; 2048]),
             }),
             Err(e) => Err(e.to_string()),
         }
     }
 
-    pub async fn get_packget(&self) -> std::io::Result<IpPacket> {
-        let mut buffer = vec![0u8; 2048];
-        let nbytes = self.dev.recv(buffer.as_mut_slice()).await?;
-        Ok(IpPacket::from_ip(&buffer[..nbytes]))
-    }
+
 }
 
 impl InterfaceDevice for TunDevice {
-    async fn recv(&self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        self.dev.recv(buffer).await
+    async fn recv(&self) -> std::io::Result<IpPacket> {
+        let nbytes = self.dev.lock().unwrap().recv(self.buffer.borrow_mut().as_mut_slice()).await?;
+        Ok(IpPacket::from_ip(&self.buffer.borrow()[..nbytes]))
     }
 
-    async fn send(&self, buffer: &[u8]) -> std::io::Result<usize> {
-        self.dev.send(buffer).await
+    async fn send(&self, buffer: &IpPacket) -> std::io::Result<usize> {
+        let bytes = match buffer {
+            IpPacket::Ipv4(ipv4_pack) => ipv4_pack.packet(),
+            IpPacket::Ipv6(ipv6_pack) => ipv6_pack.packet(),
+            IpPacket::Other(raw_data) => raw_data.as_slice(),
+        };
+        let nbytes = self.dev.lock().unwrap().send(bytes).await?;
+        Ok(nbytes)
     }
 }
