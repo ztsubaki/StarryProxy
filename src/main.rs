@@ -1,11 +1,10 @@
 mod config;
 mod tun;
 mod interface;
-mod physical;
 mod packet;
+mod raw_socket;
 use log::debug;
 use tun::TunDevice;
-use physical::PhysicalDevice;
 use tokio::join;
 
 #[tokio::main]
@@ -18,16 +17,10 @@ async fn main() {
             panic!("failed to create tun device: {}", e);
         }
     };
-    PhysicalDevice::list_interfaces().iter().for_each(|iface| {
-        debug!("found interface: {} - {:?} - {:x}", iface.name, iface.mac, iface.flags);
-        iface.ips.iter().for_each(|ip| {
-            debug!("  ip: {}", ip);
-        });
-    });
-    let physical_device = PhysicalDevice::new("wlp2s0").unwrap();
+    let raw_device = raw_socket::RawSocketDevice::new().unwrap();
     let tun_inf = interface::Interface::<TunDevice>::from_tun(tun_dev);
-    let phys_inf = interface::Interface::<PhysicalDevice>::from_physical(physical_device);
-    let tun_handle = tun_inf.handle(&phys_inf);
-    let physical_handle = phys_inf.handle(&tun_inf);
-    join!(tun_handle, physical_handle);
+    let raw_inf = interface::Interface::<raw_socket::RawSocketDevice>::from_raw_socket(raw_device);
+    let tun_handle = tun_inf.handle(&raw_inf);
+    let raw_handle = raw_inf.handle(&tun_inf);
+    join!(raw_handle, tun_handle);
 }

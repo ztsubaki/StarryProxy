@@ -1,8 +1,9 @@
-use crate::physical::PhysicalDevice;
-use log::{warn,info};
+use log::{warn,info,debug};
 use std::io;
 use crate::tun::TunDevice;
 use crate::packet::IpPacket;
+use crate::raw_socket::RawSocketDevice;
+use std::fmt::Display;
 
 pub trait InterfaceDevice {
     async fn recv(&self) -> io::Result<IpPacket>;
@@ -11,7 +12,16 @@ pub trait InterfaceDevice {
 
 enum InterfaceType {
     Tun,
-    Physical,
+    RawSocket,
+}
+
+impl Display for InterfaceType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            InterfaceType::Tun => write!(f, "TUN"),
+            InterfaceType::RawSocket => write!(f, "RawSocket"),
+        }
+    }
 }
 
 pub struct Interface<T: InterfaceDevice> {
@@ -21,7 +31,6 @@ pub struct Interface<T: InterfaceDevice> {
 
 impl<T: InterfaceDevice> Interface<T> {
     pub async fn handle<S: InterfaceDevice>(&self,target: &Interface<S>) {
-        warn!("Handling interface");
         loop {
             let packet = match self.dev.recv().await {
                 Ok(pkt) => pkt,
@@ -33,7 +42,9 @@ impl<T: InterfaceDevice> Interface<T> {
             match packet {
                 IpPacket::Ipv4(ipv4_pack) => {
                     info!(
-                        "ipv4 packet: {:?} -> {:?}",
+                        "[{}] [IPv4] [{}] {:?} -> {:?}",
+                        self.kind,
+                        ipv4_pack.get_next_level_protocol(),
                         ipv4_pack.get_source(),
                         ipv4_pack.get_destination(),
                     );
@@ -46,7 +57,7 @@ impl<T: InterfaceDevice> Interface<T> {
                     );
                 }
                 IpPacket::Other(raw_data) => {
-                    info!("raw packet received, len={}", raw_data);
+                    info!("raw packet received, len={}", raw_data.len());
                 }
             }
         }
@@ -57,10 +68,10 @@ impl<T: InterfaceDevice> Interface<T> {
             kind: InterfaceType::Tun,
         }
     }
-    pub fn from_physical(dev: PhysicalDevice) -> Interface<PhysicalDevice> {
+    pub fn from_raw_socket(dev: RawSocketDevice) -> Interface<RawSocketDevice> {
         Interface {
             dev,
-            kind: InterfaceType::Physical,
+            kind: InterfaceType::RawSocket,
         }
     }
 }
