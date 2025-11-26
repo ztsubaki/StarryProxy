@@ -1,9 +1,12 @@
-use log::{warn,info,debug};
-use std::io;
-use crate::tun::TunDevice;
 use crate::packet::IpPacket;
+use crate::queue::PacketQueue;
 use crate::raw_socket::RawSocketDevice;
+use crate::tun::TunDevice;
+use log::{debug,warn};
 use std::fmt::Display;
+use std::io;
+use std::sync::Arc;
+use tokio::join;
 
 pub trait InterfaceDevice {
     async fn recv(&self) -> io::Result<IpPacket>;
@@ -30,7 +33,23 @@ pub struct Interface<T: InterfaceDevice> {
 }
 
 impl<T: InterfaceDevice> Interface<T> {
-    pub async fn handle<S: InterfaceDevice>(&self,target: &Interface<S>) {
+    pub async fn handle(&self, in_queue: Arc<PacketQueue>, out_queue: Arc<PacketQueue>) {
+        join!(self.handle_input(in_queue), self.handle_output(out_queue));
+    }
+    async fn handle_output(&self, out_queue: Arc<PacketQueue>) {
+        loop {
+            let packet = out_queue.dequeue().await;
+            match self.dev.send(&packet).await {
+                Ok(size) => {
+                    debug!("[{}] Sent packet of size {}", self.kind, size);
+                }
+                Err(e) => {
+                    warn!("Error sending packet: {}", e);
+                }
+            }
+        }
+    }
+    async fn handle_input(&self, in_queue: Arc<PacketQueue>) {
         loop {
             let packet = match self.dev.recv().await {
                 Ok(pkt) => pkt,
@@ -39,39 +58,22 @@ impl<T: InterfaceDevice> Interface<T> {
                     continue;
                 }
             };
-            match packet {
-                IpPacket::Ipv4(ipv4_pack) => {
-                    info!(
-                        "[{}] [IPv4] [{}] {:?} -> {:?}",
-                        self.kind,
-                        ipv4_pack.get_next_level_protocol(),
-                        ipv4_pack.get_source(),
-                        ipv4_pack.get_destination(),
-                    );
-                }
-                IpPacket::Ipv6(ipv6_pack) => {
-                    info!(
-                        "ipv6 packet: {:?} -> {:?}",
-                        ipv6_pack.get_source(),
-                        ipv6_pack.get_destination(),
-                    );
-                }
-                IpPacket::Other(raw_data) => {
-                    info!("raw packet received, len={}", raw_data.len());
-                }
-            }
+            in_queue.enqueue(packet).await;
         }
     }
-    pub fn from_tun(dev: TunDevice) -> Interface<TunDevice> {
-        Interface {
-            dev,
-            kind: InterfaceType::Tun,
-        }
+}
+pub fn new_tun(ip: (u8, u8, u8, u8), mask: (u8, u8, u8, u8)) -> Interface<TunDevice> {
+    let dev = TunDevice::new(ip, mask).unwrap();
+    Interface {
+        dev,
+        kind: InterfaceType::Tun,
     }
-    pub fn from_raw_socket(dev: RawSocketDevice) -> Interface<RawSocketDevice> {
-        Interface {
-            dev,
-            kind: InterfaceType::RawSocket,
-        }
+}
+
+pub fn new_raw_socket() -> Interface<RawSocketDevice> {
+    let dev = RawSocketDevice::new().unwrap();
+    Interface {
+        dev,
+        kind: InterfaceType::RawSocket,
     }
 }

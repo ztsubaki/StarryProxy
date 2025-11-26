@@ -1,3 +1,5 @@
+#![allow(unused)]
+
 use lazy_static::lazy_static;
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
@@ -6,6 +8,9 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::IpAddr;
 use std::process::exit;
 use std::str::FromStr;
+
+
+pub static BUFFER_SIZE: usize = 4096;
 
 #[derive(Deserialize, Serialize)]
 struct RawConfig {

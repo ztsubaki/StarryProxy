@@ -1,7 +1,11 @@
+use crate::config::BUFFER_SIZE;
 use crate::interface::InterfaceDevice;
 use crate::packet::IpPacket;
-use libc::{SOCK_RAW, AF_INET, IPPROTO_TCP,IPPROTO_UDP,IPPROTO_ICMP, c_int, c_void, sockaddr_in, socklen_t};
-use log::{debug, error, info, warn};
+use libc::{
+    AF_INET, IPPROTO_ICMP, IPPROTO_TCP, IPPROTO_UDP, SOCK_RAW, c_int, c_void, sockaddr_in,
+    socklen_t,
+};
+use log::{debug, info, warn};
 use pnet::packet::Packet;
 use std::cell::RefCell;
 use std::io::{self, Error, ErrorKind};
@@ -15,9 +19,9 @@ pub struct RawSocketDevice {
     read_udp_fd: RawSocketFd,
     read_icmp_fd: RawSocketFd,
     write_fd: RawSocketFd,
-    tcp_buffer: RefCell<[u8; 2048]>,
-    udp_buffer: RefCell<[u8; 2048]>,
-    icmp_buffer: RefCell<[u8; 2048]>,
+    tcp_buffer: RefCell<[u8; BUFFER_SIZE]>,
+    udp_buffer: RefCell<[u8; BUFFER_SIZE]>,
+    icmp_buffer: RefCell<[u8; BUFFER_SIZE]>,
 }
 
 struct RawSocketFd {
@@ -34,7 +38,9 @@ impl RawSocketFd {
         if protocol == libc::IPPROTO_RAW {
             RawSocketFd::set_ip_hdrincl(fd)?;
         }
-        Ok(RawSocketFd { fd:AsyncFd::new(fd)? })
+        Ok(RawSocketFd {
+            fd: AsyncFd::new(fd)?,
+        })
     }
 
     fn set_nonblocking(fd: c_int) -> io::Result<()> {
@@ -96,7 +102,7 @@ impl RawSocketFd {
             }
         }
     }
-    
+
     async fn send_raw(&self, buffer: &[u8], dest_addr: u32) -> io::Result<usize> {
         loop {
             let mut guard = self.fd.writable().await?;
@@ -134,7 +140,6 @@ impl RawSocketFd {
             }
         }
     }
-
 }
 
 impl Drop for RawSocketFd {
@@ -158,9 +163,9 @@ impl RawSocketDevice {
             read_udp_fd,
             read_icmp_fd,
             write_fd,
-            tcp_buffer: RefCell::new([0u8; 2048]),
-            udp_buffer: RefCell::new([0u8; 2048]),
-            icmp_buffer: RefCell::new([0u8; 2048]),
+            tcp_buffer: RefCell::new([0u8; BUFFER_SIZE]),
+            udp_buffer: RefCell::new([0u8; BUFFER_SIZE]),
+            icmp_buffer: RefCell::new([0u8; BUFFER_SIZE]),
         })
     }
 }
@@ -170,18 +175,17 @@ impl InterfaceDevice for RawSocketDevice {
         let mut tcp_buffer = self.tcp_buffer.borrow_mut();
         let mut udp_buffer = self.udp_buffer.borrow_mut();
         let mut icmp_buffer = self.icmp_buffer.borrow_mut();
-        let (nbytes,proto) = select!{
+        let (nbytes, proto) = select! {
             result = self.read_tcp_fd.recv_raw(&mut tcp_buffer[..]) => (result?,IPPROTO_TCP),
             result = self.read_udp_fd.recv_raw(&mut udp_buffer[..]) => (result?,IPPROTO_UDP),
             result = self.read_icmp_fd.recv_raw(&mut icmp_buffer[..]) => (result?,IPPROTO_ICMP),
 
         };
-
         if nbytes == 0 {
             return Err(Error::new(ErrorKind::UnexpectedEof, "Received 0 bytes"));
         }
 
-        let packet = match proto{
+        let packet = match proto {
             IPPROTO_TCP => IpPacket::from_ip(&tcp_buffer[..nbytes]),
             IPPROTO_UDP => IpPacket::from_ip(&udp_buffer[..nbytes]),
             IPPROTO_ICMP => IpPacket::from_ip(&icmp_buffer[..nbytes]),
@@ -199,17 +203,11 @@ impl InterfaceDevice for RawSocketDevice {
             }
             IpPacket::Ipv6(_ipv6_pack) => {
                 warn!("IPv6 not supported in raw socket yet");
-                return Err(Error::new(
-                    ErrorKind::Unsupported,
-                    "IPv6 not supported",
-                ));
+                return Err(Error::new(ErrorKind::Unsupported, "IPv6 not supported"));
             }
-            IpPacket::Other(raw_data) => {
+            IpPacket::Other(_raw_data) => {
                 warn!("Cannot send raw packet without proper IP header");
-                return Err(Error::new(
-                    ErrorKind::InvalidInput,
-                    "Invalid packet type",
-                ));
+                return Err(Error::new(ErrorKind::InvalidInput, "Invalid packet type"));
             }
         };
 
