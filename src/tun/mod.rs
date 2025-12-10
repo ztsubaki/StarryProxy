@@ -4,7 +4,7 @@ use crate::packet::IpPacket;
 use ::tun::AsyncDevice;
 use pnet::packet::Packet;
 use std::cell::RefCell;
-use std::sync::Mutex;
+use tokio::sync::Mutex;
 
 pub struct TunDevice {
     dev: Mutex<AsyncDevice>,
@@ -34,8 +34,7 @@ impl InterfaceDevice for TunDevice {
     async fn recv(&self) -> std::io::Result<IpPacket> {
         let nbytes = self
             .dev
-            .lock()
-            .unwrap()
+            .lock().await
             .recv(self.buffer.borrow_mut().as_mut_slice())
             .await?;
         Ok(IpPacket::from_ip(&self.buffer.borrow()[..nbytes]))
@@ -47,7 +46,7 @@ impl InterfaceDevice for TunDevice {
             IpPacket::Ipv6(ipv6_pack) => ipv6_pack.packet(),
             IpPacket::Other(raw_data) => raw_data.as_slice(),
         };
-        let nbytes = self.dev.lock().unwrap().send(bytes).await?;
+        let nbytes = self.dev.lock().await.send(bytes).await?;
         Ok(nbytes)
     }
 }

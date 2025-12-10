@@ -2,7 +2,7 @@ use crate::packet::IpPacket;
 use crate::queue::PacketQueue;
 use crate::raw_socket::RawSocketDevice;
 use crate::tun::TunDevice;
-use log::{debug,warn};
+use log::{debug, warn};
 use std::fmt::Display;
 use std::io;
 use std::sync::Arc;

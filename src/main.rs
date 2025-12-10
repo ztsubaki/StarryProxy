@@ -1,21 +1,27 @@
 mod config;
 mod interface;
+mod nat;
 mod packet;
 mod queue;
 mod raw_socket;
-mod tun;
-mod nat;
 mod rule;
+mod tun;
 use log::debug;
 use tokio::join;
 
-use crate::queue::{SOCKET_IN_QUEUE, SOCKET_OUT_QUEUE, TUN_IN_QUEUE, TUN_OUT_QUEUE};
+use crate::{
+    config::{CONFIG, TUN_IP},
+    queue::{SOCKET_IN_QUEUE, SOCKET_OUT_QUEUE, TUN_IN_QUEUE, TUN_OUT_QUEUE},
+};
 
 #[tokio::main]
 async fn main() {
     env_logger::init();
     debug!("\n{}", config::CONFIG.to_string());
-    let tun_inf = interface::new_tun((10, 0, 0, 2), (255, 255, 255, 0));
+    let tun_inf = interface::new_tun(
+        (TUN_IP.0, TUN_IP.1, TUN_IP.2, (TUN_IP.3 & 252) + 2),
+        (255, 255, 255, 252),
+    );
     let raw_inf = interface::new_raw_socket();
     let tun_handle = tun_inf.handle(TUN_IN_QUEUE.clone(), TUN_OUT_QUEUE.clone());
     let raw_handle = raw_inf.handle(SOCKET_IN_QUEUE.clone(), SOCKET_OUT_QUEUE.clone());

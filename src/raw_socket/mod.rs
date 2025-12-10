@@ -7,6 +7,7 @@ use libc::{
 };
 use log::{debug, info, warn};
 use pnet::packet::Packet;
+use pnet::util::Octets;
 use std::cell::RefCell;
 use std::io::{self, Error, ErrorKind};
 use std::mem;
@@ -35,8 +36,9 @@ impl RawSocketFd {
             return Err(Error::last_os_error());
         }
         RawSocketFd::set_nonblocking(fd)?;
-        if protocol == libc::IPPROTO_RAW {
-            RawSocketFd::set_ip_hdrincl(fd)?;
+        if protocol == libc::IPPROTO_ICMP {
+            //RawSocketFd::set_ip_hdrincl(fd)?;
+            RawSocketFd::set_fwmark(fd)?;
         }
         Ok(RawSocketFd {
             fd: AsyncFd::new(fd)?,
@@ -56,6 +58,24 @@ impl RawSocketFd {
         Ok(())
     }
 
+    fn set_fwmark(fd: c_int) -> io::Result<()> {
+        let enable: c_int = 0x7F;
+        let ret = unsafe {
+            libc::setsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_MARK,
+                &enable as *const _ as *const c_void,
+                mem::size_of::<c_int>() as socklen_t,
+            )
+        };
+        if ret < 0 {
+            return Err(Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    #[allow(unused)]
     fn set_ip_hdrincl(fd: c_int) -> io::Result<()> {
         let enable: c_int = 1;
         let ret = unsafe {
@@ -154,7 +174,7 @@ impl Drop for RawSocketFd {
 impl RawSocketDevice {
     pub fn new() -> io::Result<Self> {
         let read_tcp_fd = RawSocketFd::new(libc::IPPROTO_TCP)?;
-        let write_fd = RawSocketFd::new(libc::IPPROTO_RAW)?;
+        let write_fd = RawSocketFd::new(libc::IPPROTO_ICMP)?;
         let read_udp_fd = RawSocketFd::new(libc::IPPROTO_UDP)?;
         let read_icmp_fd = RawSocketFd::new(libc::IPPROTO_ICMP)?;
 
@@ -198,8 +218,8 @@ impl InterfaceDevice for RawSocketDevice {
         let (bytes, dest_addr) = match packet {
             IpPacket::Ipv4(ipv4_pack) => {
                 let dest = ipv4_pack.get_destination();
-                let dest_addr = u32::from_be_bytes(dest.octets());
-                (ipv4_pack.packet(), dest_addr)
+                let dest_addr = u32::from_le_bytes(dest.octets());
+                (ipv4_pack.payload(), dest_addr)
             }
             IpPacket::Ipv6(_ipv6_pack) => {
                 warn!("IPv6 not supported in raw socket yet");
@@ -212,7 +232,6 @@ impl InterfaceDevice for RawSocketDevice {
         };
 
         let nbytes = self.write_fd.send_raw(bytes, dest_addr).await?;
-        debug!("Sent {} bytes through raw socket", nbytes);
         Ok(nbytes)
     }
 }

@@ -1,12 +1,12 @@
+use pnet::packet::ipv4::MutableIpv4Packet;
+use pnet::packet::ipv6::MutableIpv6Packet;
+use pnet::packet::tcp::TcpFlags::{ACK, FIN, RST, SYN};
 use pnet::packet::{Packet, icmp};
-use pnet::packet::ipv4::Ipv4Packet;
-use pnet::packet::ipv6::Ipv6Packet;
-use pnet::packet::tcp::TcpFlags::{ACK,SYN,FIN,RST};
 use std::fmt::Display;
 
 pub enum IpPacket {
-    Ipv4(Ipv4Packet<'static>),
-    Ipv6(Ipv6Packet<'static>),
+    Ipv4(MutableIpv4Packet<'static>),
+    Ipv6(MutableIpv6Packet<'static>),
     Other(Vec<u8>),
 }
 
@@ -19,9 +19,9 @@ pub enum IpNextPacket<'a> {
 
 impl IpPacket {
     pub fn from_ip(data: &[u8]) -> IpPacket {
-        if let Some(ipv4_packet) = Ipv4Packet::owned(data.to_vec()) {
+        if let Some(ipv4_packet) = MutableIpv4Packet::owned(data.to_vec()) {
             IpPacket::Ipv4(ipv4_packet)
-        } else if let Some(ipv6_packet) = Ipv6Packet::owned(data.to_vec()) {
+        } else if let Some(ipv6_packet) = MutableIpv6Packet::owned(data.to_vec()) {
             IpPacket::Ipv6(ipv6_packet)
         } else {
             IpPacket::Other(data.to_vec())
@@ -69,18 +69,18 @@ impl Display for IpPacket {
         match self {
             IpPacket::Ipv4(ipv4_pack) => match self.next_level_packet() {
                 IpNextPacket::Tcp(tcp_packet) => {
-                    let mut flags =String::new();
+                    let mut flags = String::new();
                     if (tcp_packet.get_flags() & ACK) != 0 {
-                        flags = format!("{}[ACK]",flags);
+                        flags = format!("{}[ACK]", flags);
                     }
                     if (tcp_packet.get_flags() & RST) != 0 {
-                        flags = format!("{}[RST]",flags);
+                        flags = format!("{}[RST]", flags);
                     }
                     if (tcp_packet.get_flags() & SYN) != 0 {
-                        flags = format!("{}[SYN]",flags);
+                        flags = format!("{}[SYN]", flags);
                     }
                     if (tcp_packet.get_flags() & FIN) != 0 {
-                        flags = format!("{}[FIN]",flags);
+                        flags = format!("{}[FIN]", flags);
                     }
                     write!(
                         f,
@@ -120,15 +120,30 @@ impl Display for IpPacket {
                         icmp::IcmpTypes::TimestampReply => "Timestamp Reply",
                         _ => "Other",
                     };
-                    write!(
-                        f,
-                        "[IPv4][{}][{}][{}] {:?} -> {:?}",
-                        ipv4_pack.get_next_level_protocol(),
-                        ipv4_pack.get_total_length() - ipv4_pack.get_header_length() as u16,
-                        icmp_type,
-                        ipv4_pack.get_source(),
-                        ipv4_pack.get_destination(),
-                    )
+                    if let Some(echo_packet) =
+                        icmp::echo_request::EchoRequestPacket::new(icmp_packet.packet())
+                    {
+                        write!(
+                            f,
+                            "[IPv4][{}][{}][{}][id:{}] {:?} -> {:?}",
+                            ipv4_pack.get_next_level_protocol(),
+                            ipv4_pack.get_total_length() - ipv4_pack.get_header_length() as u16,
+                            icmp_type,
+                            echo_packet.get_identifier(),
+                            ipv4_pack.get_source(),
+                            ipv4_pack.get_destination(),
+                        )
+                    } else {
+                        write!(
+                            f,
+                            "[IPv4][{}][{}][{}] {:?} -> {:?}",
+                            ipv4_pack.get_next_level_protocol(),
+                            ipv4_pack.get_total_length() - ipv4_pack.get_header_length() as u16,
+                            icmp_type,
+                            ipv4_pack.get_source(),
+                            ipv4_pack.get_destination(),
+                        )
+                    }
                 }
                 _ => {
                     write!(
