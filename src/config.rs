@@ -9,8 +9,8 @@ use std::net::IpAddr;
 use std::process::exit;
 use std::str::FromStr;
 
-
-pub static BUFFER_SIZE: usize = 4096;
+pub static BUFFER_SIZE: usize = 65535;
+pub static TUN_IP: (u8, u8, u8, u8) = (10, 0, 0, 0);
 
 #[derive(Deserialize, Serialize)]
 struct RawConfig {
