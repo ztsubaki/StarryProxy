@@ -7,7 +7,9 @@ use std::cell::RefCell;
 use tokio::sync::Mutex;
 
 pub struct TunDevice {
-    dev: Mutex<AsyncDevice>,
+    rx_mutex: Mutex<()>,
+    tx_mutex: Mutex<()>,
+    dev: AsyncDevice,
     buffer: RefCell<[u8; BUFFER_SIZE]>,
 }
 
@@ -22,7 +24,9 @@ impl TunDevice {
         });
         match tun::create_as_async(&config) {
             Ok(dev) => Ok(TunDevice {
-                dev: Mutex::new(dev),
+                rx_mutex: Mutex::new(()),
+                tx_mutex: Mutex::new(()),
+                dev: dev,
                 buffer: RefCell::new([0u8; BUFFER_SIZE]),
             }),
             Err(e) => Err(e.to_string()),
@@ -32,11 +36,12 @@ impl TunDevice {
 
 impl InterfaceDevice for TunDevice {
     async fn recv(&self) -> std::io::Result<IpPacket> {
+        let rx_guard = self.rx_mutex.lock().await;
         let nbytes = self
             .dev
-            .lock().await
             .recv(self.buffer.borrow_mut().as_mut_slice())
             .await?;
+        drop(rx_guard);
         Ok(IpPacket::from_ip(&self.buffer.borrow()[..nbytes]))
     }
 
@@ -46,7 +51,9 @@ impl InterfaceDevice for TunDevice {
             IpPacket::Ipv6(ipv6_pack) => ipv6_pack.packet(),
             IpPacket::Other(raw_data) => raw_data.as_slice(),
         };
-        let nbytes = self.dev.lock().await.send(bytes).await?;
+        let tx_guard = self.tx_mutex.lock().await;
+        let nbytes = self.dev.send(bytes).await?;
+        drop(tx_guard);
         Ok(nbytes)
     }
 }

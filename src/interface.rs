@@ -38,11 +38,14 @@ impl<T: InterfaceDevice> Interface<T> {
     }
     async fn handle_output(&self, out_queue: Arc<PacketQueue>) {
         loop {
-            let packet = out_queue.dequeue().await;
+            let mut packet = out_queue.dequeue().await;
+            if let IpPacket::Ipv4(ref mut ipv4_pack) = packet {
+                ipv4_pack.set_ttl(ipv4_pack.get_ttl().saturating_sub(1));
+                let checksum = pnet::packet::ipv4::checksum(&ipv4_pack.to_immutable());
+                ipv4_pack.set_checksum(checksum);
+            }
             match self.dev.send(&packet).await {
-                Ok(size) => {
-                    debug!("[{}] Sent packet of size {}", self.kind, size);
-                }
+                Ok(_size) => {}
                 Err(e) => {
                     warn!("Error sending packet: {}", e);
                 }
@@ -58,6 +61,11 @@ impl<T: InterfaceDevice> Interface<T> {
                     continue;
                 }
             };
+            if let IpPacket::Ipv4(ref ipv4_pack) = packet {
+                if ipv4_pack.get_ttl() == 0 {
+                    continue;
+                }
+            }
             in_queue.enqueue(packet).await;
         }
     }

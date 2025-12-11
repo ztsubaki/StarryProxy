@@ -5,11 +5,12 @@ use crate::nat::table::ICMP_NAT_TABLE;
 use crate::packet::IpPacket;
 use crate::queue::{PacketQueue, SOCKET_OUT_QUEUE, TUN_OUT_QUEUE};
 use crate::queue::{SOCKET_IN_QUEUE, TUN_IN_QUEUE};
-use log::{info,debug};
+use log::{debug, info};
 use pnet::packet::MutablePacket;
 use pnet::packet::Packet;
 use pnet::packet::ipv4::MutableIpv4Packet;
 use std::net::Ipv4Addr;
+use tokio::time::{Duration, Instant, interval_at};
 
 pub async fn handle() {
     let tun_handler = handle_tun();
@@ -20,7 +21,6 @@ pub async fn handle() {
 async fn handle_tun() {
     loop {
         let pkt = TUN_IN_QUEUE.dequeue().await;
-        //info!("[TUN]{}", pkt);
         if let IpPacket::Ipv4(ipv4_pack) = pkt {
             if ipv4_pack.get_source() == ipv4_pack.get_destination() {
                 continue;
@@ -57,10 +57,14 @@ async fn handle_socket() {
             if ipv4_pack.get_source() == ipv4_pack.get_destination() {
                 continue;
             }
-            if ipv4_pack.get_source().octets()[0] == config::TUN_IP.0
+            if (ipv4_pack.get_source().octets()[0] == config::TUN_IP.0
                 && ipv4_pack.get_source().octets()[1] == config::TUN_IP.1
                 && ipv4_pack.get_source().octets()[2] == config::TUN_IP.2
-                && (ipv4_pack.get_source().octets()[3] & 252) == (config::TUN_IP.3 & 252)
+                && (ipv4_pack.get_source().octets()[3] & 252) == (config::TUN_IP.3 & 252))
+                || (ipv4_pack.get_destination().octets()[0] == config::TUN_IP.0
+                    && ipv4_pack.get_destination().octets()[1] == config::TUN_IP.1
+                    && ipv4_pack.get_destination().octets()[2] == config::TUN_IP.2
+                    && (ipv4_pack.get_destination().octets()[3] & 252) == (config::TUN_IP.3 & 252))
             {
                 continue;
             }
@@ -76,9 +80,11 @@ async fn handle_socket() {
     }
 }
 
-async fn icmp(mut pkt: MutableIpv4Packet<'static>) {
+async fn icmp(pkt: MutableIpv4Packet<'static>) {
+    let mut pkt = crate::rule::handle_icmp(pkt);
     if pkt.payload()[0] == 8 {
-        let icmp_packet = pnet::packet::icmp::echo_request::EchoRequestPacket::new(pkt.payload()).unwrap();
+        let icmp_packet =
+            pnet::packet::icmp::echo_request::EchoRequestPacket::new(pkt.payload()).unwrap();
         let mut icmp_nat_table = ICMP_NAT_TABLE.write().await;
         let id = match icmp_nat_table.get_id(
             pkt.get_source().octets().into(),
@@ -105,7 +111,8 @@ async fn icmp(mut pkt: MutableIpv4Packet<'static>) {
         new_icmp_packet.set_checksum(checksum);
         SOCKET_OUT_QUEUE.enqueue(IpPacket::Ipv4(pkt)).await;
     } else if pkt.payload()[0] == 0 {
-        let icmp_packet = pnet::packet::icmp::echo_reply::EchoReplyPacket::new(pkt.payload()).unwrap();
+        let icmp_packet =
+            pnet::packet::icmp::echo_reply::EchoReplyPacket::new(pkt.payload()).unwrap();
         match ICMP_NAT_TABLE
             .write()
             .await
@@ -126,8 +133,6 @@ async fn icmp(mut pkt: MutableIpv4Packet<'static>) {
                     &pnet::packet::icmp::IcmpPacket::new(new_icmp_packet.packet()).unwrap(),
                 );
                 new_icmp_packet.set_checksum(checksum);
-                let checksum = pnet::packet::ipv4::checksum(&pkt.to_immutable());
-                pkt.set_checksum(checksum);
                 TUN_OUT_QUEUE.enqueue(IpPacket::Ipv4(pkt)).await
             }
             None => {

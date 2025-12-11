@@ -1,4 +1,5 @@
 mod config;
+mod forwarding;
 mod interface;
 mod nat;
 mod packet;
