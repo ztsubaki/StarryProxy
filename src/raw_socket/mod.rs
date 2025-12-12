@@ -209,12 +209,16 @@ impl InterfaceDevice for RawSocketDevice {
         Ok(packet)
     }
 
-    async fn send(&self, packet: Packet) -> io::Result<usize> {
-        //TODO: send packet
-        let bytes = vec![0u8; 0];
+    async fn send(&self, mut packet: Packet) -> io::Result<usize> {
+        packet.prepare_packet();
+        let destination = packet.get_nat_destination().unwrap().0;
+        let dest_ip = destination.0 as u32
+            | ((destination.1 as u32) << 8)
+            | ((destination.2 as u32) << 16)
+            | ((destination.3 as u32) << 24);
         let nbytes = self
             .write_fd
-            .send_raw(&bytes, packet.get_nat_destination().unwrap().0)
+            .send_raw(packet.get_payload(), dest_ip)
             .await?;
         Ok(nbytes)
     }

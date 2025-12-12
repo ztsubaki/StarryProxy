@@ -1,4 +1,5 @@
 use crate::packet::Packet;
+use crate::packet::PacketType;
 use crate::queue::PacketQueue;
 use crate::raw_socket::RawSocketDevice;
 use crate::tun::TunDevice;
@@ -38,8 +39,7 @@ impl<T: InterfaceDevice> Interface<T> {
     }
     async fn handle_output(&self, out_queue: Arc<PacketQueue>) {
         loop {
-            let mut packet = out_queue.dequeue().await;
-            // TODO: change TTL, checksum, etc.
+            let packet = out_queue.dequeue().await;
             match self.dev.send(packet).await {
                 Ok(_size) => {}
                 Err(e) => {
@@ -50,7 +50,7 @@ impl<T: InterfaceDevice> Interface<T> {
     }
     async fn handle_input(&self, in_queue: Arc<PacketQueue>) {
         loop {
-            let packet = match self.dev.recv().await {
+            let mut packet = match self.dev.recv().await {
                 Ok(pkt) => pkt,
                 Err(e) => {
                     warn!("Error receiving packet: {}", e);
@@ -59,7 +59,53 @@ impl<T: InterfaceDevice> Interface<T> {
             };
             match packet.l3_protocol {
                 crate::packet::L3Protocol::IPv4 => {
-                    //TODO: identify packet type and decide whether to enqueue or drop
+                    if packet.get_ttl() == 0 {
+                        continue;
+                    }
+                    let mut packet_type = PacketType::Other;
+                    match packet.l4_protocol {
+                        crate::packet::L4Protocol::TCP => {
+                            trace!("TCP packet received");
+                            //TODO: handle TCP packets
+                            continue;
+                        }
+                        crate::packet::L4Protocol::UDP => {
+                            trace!("UDP packet received");
+                            //TODO: handle UDP packets
+                            continue;
+                        }
+                        crate::packet::L4Protocol::ICMP => match self.kind {
+                            InterfaceType::Tun => {
+                                if packet.is_icmp_echo_request()
+                                    && !crate::utils::is_tun_address(
+                                        packet.get_origin_destination().unwrap().0,
+                                    )
+                                {
+                                    packet_type = crate::packet::PacketType::IcmpOutput;
+                                }
+                            }
+                            InterfaceType::RawSocket => {
+                                if packet.is_icmp_echo_reply()
+                                    && !crate::utils::is_tun_address(
+                                        packet.get_origin_source().unwrap().0,
+                                    )
+                                    && !crate::utils::is_tun_address(
+                                        packet.get_origin_destination().unwrap().0,
+                                    )
+                                {
+                                    packet_type = crate::packet::PacketType::IcmpInput;
+                                }
+                            }
+                        },
+                        crate::packet::L4Protocol::Unknown => {
+                            trace!("Unknown L4 protocol packet received, ignoring");
+                            continue;
+                        }
+                    }
+                    packet.set_type(packet_type);
+                    if let PacketType::Other = packet_type {
+                        continue;
+                    }
                 }
                 crate::packet::L3Protocol::IPv6 => {
                     trace!("IPv6 packet received, ignoring");

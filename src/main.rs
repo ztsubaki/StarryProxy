@@ -7,11 +7,12 @@ mod queue;
 mod raw_socket;
 mod rule;
 mod tun;
+mod utils;
 use log::debug;
 use tokio::join;
 
 use crate::{
-    config::{CONFIG, TUN_IP},
+    config::TUN_IP,
     queue::{SOCKET_IN_QUEUE, SOCKET_OUT_QUEUE, TUN_IN_QUEUE, TUN_OUT_QUEUE},
 };
 

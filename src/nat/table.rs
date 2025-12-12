@@ -102,6 +102,11 @@ impl IcmpNatTable {
         self.allocator.update_vis(id);
         self.id_to_entry.get(&id)
     }
+    pub fn update_entry(&mut self, id: u16, dst_ip: (u8, u8, u8, u8)) {
+        if let Some(entry) = self.id_to_entry.get_mut(&id) {
+            entry.dst_ip = dst_ip;
+        }
+    }
     pub fn insert_entry(
         &mut self,
         src_ip: (u8, u8, u8, u8),
@@ -128,6 +133,7 @@ struct PortAllocator {
 }
 
 // need to free manually
+#[allow(unused)]
 impl PortAllocator {
     fn new() -> Self {
         PortAllocator {

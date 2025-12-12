@@ -43,11 +43,10 @@ impl InterfaceDevice for TunDevice {
         Ok(Packet::new(&self.buffer.borrow()[..nbytes]))
     }
 
-    async fn send(&self, _buffer: Packet) -> std::io::Result<usize> {
-        //TODO: send packet
-        let bytes = vec![0u8; 0];
+    async fn send(&self, mut buffer: Packet) -> std::io::Result<usize> {
+        buffer.prepare_packet();
         let _tx_guard = self.tx_mutex.lock().await;
-        let nbytes = self.dev.send(&bytes).await?;
+        let nbytes = self.dev.send(buffer.get_data()).await?;
         Ok(nbytes)
     }
 }
