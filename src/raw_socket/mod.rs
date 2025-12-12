@@ -1,13 +1,8 @@
 use crate::config::BUFFER_SIZE;
 use crate::interface::InterfaceDevice;
-use crate::packet::IpPacket;
-use libc::{
-    AF_INET, IPPROTO_ICMP, IPPROTO_TCP, IPPROTO_UDP, SOCK_RAW, c_int, c_void, sockaddr_in,
-    socklen_t,
-};
-use log::{debug, info, warn};
-use pnet::packet::Packet;
-use pnet::util::Octets;
+use crate::packet::Packet;
+use libc::{AF_INET, IPPROTO_ICMP, SOCK_RAW, c_int, c_void, sockaddr_in, socklen_t};
+use log::{debug, info};
 use std::cell::RefCell;
 use std::io::{self, Error, ErrorKind};
 use std::mem;
@@ -16,12 +11,12 @@ use tokio::io::unix::AsyncFd;
 use tokio::select;
 
 pub struct RawSocketDevice {
-    read_tcp_fd: RawSocketFd,
-    read_udp_fd: RawSocketFd,
+    //    read_tcp_fd: RawSocketFd,
+    //    read_udp_fd: RawSocketFd,
     read_icmp_fd: RawSocketFd,
     write_fd: RawSocketFd,
-    tcp_buffer: RefCell<[u8; BUFFER_SIZE]>,
-    udp_buffer: RefCell<[u8; BUFFER_SIZE]>,
+    //    tcp_buffer: RefCell<[u8; BUFFER_SIZE]>,
+    //    udp_buffer: RefCell<[u8; BUFFER_SIZE]>,
     icmp_buffer: RefCell<[u8; BUFFER_SIZE]>,
 }
 
@@ -173,65 +168,54 @@ impl Drop for RawSocketFd {
 
 impl RawSocketDevice {
     pub fn new() -> io::Result<Self> {
-        let read_tcp_fd = RawSocketFd::new(libc::IPPROTO_TCP)?;
+        //        let read_tcp_fd = RawSocketFd::new(libc::IPPROTO_TCP)?;
         let write_fd = RawSocketFd::new(libc::IPPROTO_ICMP)?;
-        let read_udp_fd = RawSocketFd::new(libc::IPPROTO_UDP)?;
+        //        let read_udp_fd = RawSocketFd::new(libc::IPPROTO_UDP)?;
         let read_icmp_fd = RawSocketFd::new(libc::IPPROTO_ICMP)?;
 
         Ok(RawSocketDevice {
-            read_tcp_fd,
-            read_udp_fd,
+            //            read_tcp_fd,
+            //            read_udp_fd,
             read_icmp_fd,
             write_fd,
-            tcp_buffer: RefCell::new([0u8; BUFFER_SIZE]),
-            udp_buffer: RefCell::new([0u8; BUFFER_SIZE]),
+            //            tcp_buffer: RefCell::new([0u8; BUFFER_SIZE]),
+            //            udp_buffer: RefCell::new([0u8; BUFFER_SIZE]),
             icmp_buffer: RefCell::new([0u8; BUFFER_SIZE]),
         })
     }
 }
 
 impl InterfaceDevice for RawSocketDevice {
-    async fn recv(&self) -> io::Result<IpPacket> {
-        let mut tcp_buffer = self.tcp_buffer.borrow_mut();
-        let mut udp_buffer = self.udp_buffer.borrow_mut();
+    async fn recv(&self) -> io::Result<Packet> {
+        //        let mut tcp_buffer = self.tcp_buffer.borrow_mut();
+        //        let mut udp_buffer = self.udp_buffer.borrow_mut();
         let mut icmp_buffer = self.icmp_buffer.borrow_mut();
         let (nbytes, proto) = select! {
-            result = self.read_tcp_fd.recv_raw(&mut tcp_buffer[..]) => (result?,IPPROTO_TCP),
-            result = self.read_udp_fd.recv_raw(&mut udp_buffer[..]) => (result?,IPPROTO_UDP),
-            result = self.read_icmp_fd.recv_raw(&mut icmp_buffer[..]) => (result?,IPPROTO_ICMP),
+        //            result = self.read_tcp_fd.recv_raw(&mut tcp_buffer[..]) => (result?,IPPROTO_TCP),
+        //            result = self.read_udp_fd.recv_raw(&mut udp_buffer[..]) => (result?,IPPROTO_UDP),
+                    result = self.read_icmp_fd.recv_raw(&mut icmp_buffer[..]) => (result?,IPPROTO_ICMP),
 
-        };
+                };
         if nbytes == 0 {
             return Err(Error::new(ErrorKind::UnexpectedEof, "Received 0 bytes"));
         }
 
         let packet = match proto {
-            IPPROTO_TCP => IpPacket::from_ip(&tcp_buffer[..nbytes]),
-            IPPROTO_UDP => IpPacket::from_ip(&udp_buffer[..nbytes]),
-            IPPROTO_ICMP => IpPacket::from_ip(&icmp_buffer[..nbytes]),
+            //            IPPROTO_TCP => IpPacket::from_ip(&tcp_buffer[..nbytes]),
+            //            IPPROTO_UDP => IpPacket::from_ip(&udp_buffer[..nbytes]),
+            IPPROTO_ICMP => Packet::new(&icmp_buffer[..nbytes]),
             _ => unreachable!(),
         };
         Ok(packet)
     }
 
-    async fn send(&self, packet: &IpPacket) -> io::Result<usize> {
-        let (bytes, dest_addr) = match packet {
-            IpPacket::Ipv4(ipv4_pack) => {
-                let dest = ipv4_pack.get_destination();
-                let dest_addr = u32::from_le_bytes(dest.octets());
-                (ipv4_pack.payload(), dest_addr)
-            }
-            IpPacket::Ipv6(_ipv6_pack) => {
-                warn!("IPv6 not supported in raw socket yet");
-                return Err(Error::new(ErrorKind::Unsupported, "IPv6 not supported"));
-            }
-            IpPacket::Other(_raw_data) => {
-                warn!("Cannot send raw packet without proper IP header");
-                return Err(Error::new(ErrorKind::InvalidInput, "Invalid packet type"));
-            }
-        };
-
-        let nbytes = self.write_fd.send_raw(bytes, dest_addr).await?;
+    async fn send(&self, packet: Packet) -> io::Result<usize> {
+        //TODO: send packet
+        let bytes = vec![0u8; 0];
+        let nbytes = self
+            .write_fd
+            .send_raw(&bytes, packet.get_nat_destination().unwrap().0)
+            .await?;
         Ok(nbytes)
     }
 }

@@ -1,70 +1,12 @@
-use pnet::packet::ipv4::MutableIpv4Packet;
-use pnet::packet::ipv6::MutableIpv6Packet;
-use pnet::packet::tcp::TcpFlags::{ACK, FIN, RST, SYN};
-use pnet::packet::{Packet, icmp};
-use std::fmt::Display;
+mod icmp;
+mod ipv4;
+mod ipv6;
+mod tcp;
+mod udp;
+
 use tokio::sync::RwLock;
 
-pub enum IpPacket {
-    Ipv4(MutableIpv4Packet<'static>),
-    Ipv6(MutableIpv6Packet<'static>),
-    Other(Vec<u8>),
-}
-
-pub enum IpNextPacket<'a> {
-    Tcp(pnet::packet::tcp::TcpPacket<'a>),
-    Udp(pnet::packet::udp::UdpPacket<'a>),
-    Icmp(pnet::packet::icmp::IcmpPacket<'a>),
-    Other,
-}
-
-impl IpPacket {
-    pub fn from_ip(data: &[u8]) -> IpPacket {
-        if let Some(ipv4_packet) = MutableIpv4Packet::owned(data.to_vec()) {
-            IpPacket::Ipv4(ipv4_packet)
-        } else if let Some(ipv6_packet) = MutableIpv6Packet::owned(data.to_vec()) {
-            IpPacket::Ipv6(ipv6_packet)
-        } else {
-            IpPacket::Other(data.to_vec())
-        }
-    }
-    pub fn next_level_packet<'a>(&'a self) -> IpNextPacket<'a> {
-        match self {
-            IpPacket::Ipv4(ipv4_pack) => match ipv4_pack.get_next_level_protocol() {
-                pnet::packet::ip::IpNextHeaderProtocols::Tcp => {
-                    if let Some(tcp_pack) = pnet::packet::tcp::TcpPacket::new(ipv4_pack.payload()) {
-                        IpNextPacket::Tcp(tcp_pack)
-                    } else {
-                        IpNextPacket::Other
-                    }
-                }
-                pnet::packet::ip::IpNextHeaderProtocols::Udp => {
-                    if let Some(udp_pack) = pnet::packet::udp::UdpPacket::new(ipv4_pack.payload()) {
-                        IpNextPacket::Udp(udp_pack)
-                    } else {
-                        IpNextPacket::Other
-                    }
-                }
-                pnet::packet::ip::IpNextHeaderProtocols::Icmp => {
-                    if let Some(icmp_pack) =
-                        pnet::packet::icmp::IcmpPacket::new(ipv4_pack.payload())
-                    {
-                        IpNextPacket::Icmp(icmp_pack)
-                    } else {
-                        IpNextPacket::Other
-                    }
-                }
-                _ => IpNextPacket::Other,
-            },
-            IpPacket::Ipv6(_ipv6_pack) => {
-                // IPv6 next level protocol parsing can be added here
-                IpNextPacket::Other
-            }
-            IpPacket::Other(_) => IpNextPacket::Other,
-        }
-    }
-}
-
+/*
 impl Display for IpPacket {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -173,189 +115,198 @@ impl Display for IpPacket {
         }
     }
 }
-
-enum l3Protocol {
+*/
+pub enum L3Protocol {
     IPv4,
     IPv6,
     Unknown,
 }
 
-enum l4Protocol {
+pub enum L4Protocol {
     TCP,
     UDP,
     ICMP,
     Unknown,
 }
 
-struct NewPacket {
-    data: RwLock<Vec<u8>>,
-    l3_protocol: l3Protocol,
-    l4_protocol: l4Protocol,
+pub enum PacketType {
+    IcmpOutput,
+    IcmpInput,
+    TcpOutput,
+    TcpInput,
+    UdpOutput,
+    UdpInput,
+    Other,
 }
 
-impl NewPacket {
-    pub fn new(data: &[u8]) -> Self {
-        let mut l3_protocol = l3Protocol::Unknown;
-        let mut l4_protocol = l4Protocol::Unknown;
-        if Self::check_ipv4(data) {
-            l3_protocol = l3Protocol::IPv4;
-        } else if Self::check_ipv6(data) {
-            l3_protocol = l3Protocol::IPv6;
+pub struct Packet {
+    data: RwLock<Vec<u8>>,
+    pub l3_protocol: L3Protocol,
+    pub l4_protocol: L4Protocol,
+    packet_type: PacketType,
+    origin_source_address: u32,
+    origin_destination_address: u32,
+    origin_source_port: u16,
+    origin_destination_port: u16,
+    origin_identifier: u16,
+    nat_source_address: u32,
+    nat_destination_address: u32,
+    nat_source_port: u16,
+    nat_destination_port: u16,
+    nat_identifier: u16,
+    source_changed: bool,
+    destination_changed: bool,
+    identifier_changed: bool,
+}
+
+#[allow(unused)]
+impl Packet {
+    pub fn new_owned(data: Vec<u8>) -> Self {
+        let mut l3_protocol = L3Protocol::Unknown;
+        let mut l4_protocol = L4Protocol::Unknown;
+        let mut source_address = 0u32;
+        let mut destination_address = 0u32;
+        let mut source_port = 0u16;
+        let mut destination_port = 0u16;
+        let mut identifier = 0u16;
+        if ipv4::check_ipv4(&data) {
+            l3_protocol = L3Protocol::IPv4;
+        } else if ipv6::check_ipv6(&data) {
+            l3_protocol = L3Protocol::IPv6;
         }
-        if let l3Protocol::IPv4 = l3_protocol {
-            let source = ((data[12] as u32) << 24)
+        if let L3Protocol::IPv4 = l3_protocol {
+            source_address = ((data[12] as u32) << 24)
                 + ((data[13] as u32) << 16)
                 + ((data[14] as u32) << 8)
                 + data[15] as u32;
-            let destination = ((data[16] as u32) << 24)
+            destination_address = ((data[16] as u32) << 24)
                 + ((data[17] as u32) << 16)
                 + ((data[18] as u32) << 8)
                 + data[19] as u32;
+            let header_length = ((data[0] & 0x0F) * 4) as usize;
             let protocol = data[9];
             match protocol {
                 6 => {
-                    if Self::check_tcp(&data[20..], source, destination) {
-                        l4_protocol = l4Protocol::TCP;
+                    if tcp::check_tcp(&data[header_length..], source_address, destination_address) {
+                        l4_protocol = L4Protocol::TCP;
+                        source_port =
+                            (data[header_length] as u16) << 8 + data[header_length + 1] as u16;
+                        destination_port =
+                            (data[header_length + 2] as u16) << 8 + data[header_length + 3] as u16;
                     }
                 }
                 17 => {
-                    if Self::check_udp(&data[20..], source, destination) {
-                        l4_protocol = l4Protocol::UDP;
+                    if udp::check_udp(&data[header_length..], source_address, destination_address) {
+                        l4_protocol = L4Protocol::UDP;
+                        source_port =
+                            (data[header_length] as u16) << 8 + data[header_length + 1] as u16;
+                        destination_port =
+                            (data[header_length + 2] as u16) << 8 + data[header_length + 3] as u16;
                     }
                 }
-                1 => l4_protocol = l4Protocol::ICMP,
-                _ => l4_protocol = l4Protocol::Unknown,
+                1 => {
+                    if icmp::check_icmp(&data[header_length..]) {
+                        l4_protocol = L4Protocol::ICMP;
+                        identifier =
+                            (data[header_length + 4] as u16) << 8 + data[header_length + 5] as u16;
+                    }
+                }
+                _ => l4_protocol = L4Protocol::Unknown,
             }
         }
-        NewPacket {
-            data: RwLock::new(data.to_vec()),
+        Packet {
+            data: RwLock::new(data),
             l3_protocol,
             l4_protocol,
+            packet_type: PacketType::Other,
+            origin_source_address: source_address,
+            origin_destination_address: destination_address,
+            origin_source_port: source_port,
+            origin_destination_port: destination_port,
+            origin_identifier: identifier,
+            nat_source_address: source_address,
+            nat_destination_address: destination_address,
+            nat_source_port: source_port,
+            nat_destination_port: destination_port,
+            nat_identifier: identifier,
+            source_changed: false,
+            destination_changed: false,
+            identifier_changed: false,
         }
     }
-    fn check_ipv4(data: &[u8]) -> bool {
-        if data.len() < 20 {
-            return false;
+    pub fn new(data: &[u8]) -> Self {
+        Self::new_owned(data.to_vec())
+    }
+    pub fn get_origin_destination(&self) -> Option<(u32, u16)> {
+        match self.l4_protocol {
+            L4Protocol::TCP | L4Protocol::UDP => Some((
+                self.origin_destination_address,
+                self.origin_destination_port,
+            )),
+            L4Protocol::ICMP => Some((self.origin_destination_address, self.origin_identifier)),
+            _ => None,
         }
-        let version = data[0] >> 4;
-        if version != 4 {
-            return false;
-        }
-        let ihl = data[0] & 0x0F;
-        if ihl < 5 || (ihl * 4) as usize > data.len() {
-            return false;
-        }
-        let total_length = ((data[2] as u16) << 8) + data[3] as u16;
-        if total_length as usize != data.len() {
-            return false;
-        }
-        let checksum = data[10] as u16 * 256 + data[11] as u16;
-        if let Some(n) = Self::ipv4_checksum(&data[0..(ihl * 4) as usize]) {
-            if n != checksum {
-                return false;
+    }
+    pub fn get_origin_source(&self) -> Option<(u32, u16)> {
+        match self.l4_protocol {
+            L4Protocol::TCP | L4Protocol::UDP => {
+                Some((self.origin_source_address, self.origin_source_port))
             }
-        } else {
-            return false;
+            L4Protocol::ICMP => Some((self.origin_source_address, self.origin_identifier)),
+            _ => None,
         }
-        true
     }
-    fn check_ipv6(data: &[u8]) -> bool {
-        if data.len() < 40 {
-            return false;
-        }
-        let version = data[0] >> 4;
-        if version != 6 {
-            return false;
-        }
-        true
-    }
-    fn ipv4_checksum(data: &[u8]) -> Option<u16> {
-        if data.len() % 2 != 0 || data.len() < 20 {
-            return None;
-        }
-        let mut sum: u32 = 0;
-        for i in (0..data.len()).step_by(2) {
-            if i == 10 {
-                continue;
+    pub fn get_nat_destination(&self) -> Option<(u32, u16)> {
+        match self.l4_protocol {
+            L4Protocol::TCP | L4Protocol::UDP => {
+                Some((self.nat_destination_address, self.nat_destination_port))
             }
-            let word = ((data[i] as u16) << 8) + data[i + 1] as u16;
-            sum += word as u32;
+            L4Protocol::ICMP => Some((self.nat_destination_address, self.nat_identifier)),
+            _ => None,
         }
-        return Some(((sum >> 16) + (sum & 0xFFFF)) as u16);
     }
-    fn check_tcp(data: &[u8], source: u32, destination: u32) -> bool {
-        if data.len() < 20 {
-            return false;
-        }
-        if (data[12] >> 4) * 4 > data.len() as u8 || (data[12] >> 4) * 4 < 20 {
-            return false;
-        }
-        let checksum = ((data[16] as u16) << 8) + data[17] as u16;
-        if let Some(n) = Self::tcp_checksum(data, source, destination) {
-            if n != checksum {
-                return false;
+    pub fn get_nat_source(&self) -> Option<(u32, u16)> {
+        match self.l4_protocol {
+            L4Protocol::TCP | L4Protocol::UDP => {
+                Some((self.nat_source_address, self.nat_source_port))
             }
-        } else {
-            return false;
+            L4Protocol::ICMP => Some((self.nat_source_address, self.nat_identifier)),
+            _ => None,
         }
-        true
     }
-    fn tcp_checksum(data: &[u8], source: u32, destination: u32) -> Option<u16> {
-        if data.len() % 2 != 0 || data.len() < 20 {
-            return None;
-        }
-        let mut sum: u32 = 0;
-        sum += ((source >> 16) as u16) as u32;
-        sum += ((source & 0xFFFF) as u16) as u32;
-        sum += ((destination >> 16) as u16) as u32;
-        sum += ((destination & 0xFFFF) as u16) as u32;
-        sum += 6;
-        sum += data.len() as u32;
-        for i in (0..data.len()).step_by(2) {
-            if i == 16 {
-                continue;
+    pub fn set_source(&mut self, address: u32, port: u16) {
+        match self.l4_protocol {
+            L4Protocol::TCP | L4Protocol::UDP => {
+                self.nat_source_address = address;
+                self.nat_source_port = port;
+                self.source_changed = true;
             }
-            let word = ((data[i] as u16) << 8) + data[i + 1] as u16;
-            sum += word as u32;
+            L4Protocol::ICMP => {
+                self.nat_source_address = address;
+                self.nat_identifier = port;
+                self.source_changed = true;
+                self.identifier_changed = true;
+            }
+            L4Protocol::Unknown => {}
         }
-        return Some(((sum >> 16) + (sum & 0xFFFF)) as u16);
     }
-    fn check_udp(data: &[u8], source: u32, destination: u32) -> bool {
-        if data.len() < 8 {
-            return false;
-        }
-        let length = ((data[4] as u16) << 8) + data[5] as u16;
-        if length as usize != data.len() {
-            return false;
-        }
-        let checksum = ((data[6] as u16) << 8) + data[7] as u16;
-        if let Some(n) = Self::udp_checksum(data, source, destination) {
-            if n != checksum {
-                return false;
+    pub fn set_destination(&mut self, address: u32, port: u16) {
+        match self.l4_protocol {
+            L4Protocol::TCP | L4Protocol::UDP => {
+                self.nat_destination_address = address;
+                self.nat_destination_port = port;
+                self.destination_changed = true;
             }
-        } else {
-            return false;
+            L4Protocol::ICMP => {
+                self.nat_destination_address = address;
+                self.nat_identifier = port;
+                self.destination_changed = true;
+                self.identifier_changed = true;
+            }
+            L4Protocol::Unknown => {}
         }
-        true
     }
-    fn udp_checksum(data: &[u8], source: u32, destination: u32) -> Option<u16> {
-        if data.len() % 2 != 0 || data.len() < 8 {
-            return None;
-        }
-        let mut sum: u32 = 0;
-        sum += ((source >> 16) as u16) as u32;
-        sum += ((source & 0xFFFF) as u16) as u32;
-        sum += ((destination >> 16) as u16) as u32;
-        sum += ((destination & 0xFFFF) as u16) as u32;
-        sum += 17;
-        sum += data.len() as u32;
-        for i in (0..data.len()).step_by(2) {
-            if i == 6 {
-                continue;
-            }
-            let word = ((data[i] as u16) << 8) + data[i + 1] as u16;
-            sum += word as u32;
-        }
-        return Some(((sum >> 16) + (sum & 0xFFFF)) as u16);
+    pub fn set_type(&mut self, packet_type: PacketType) {
+        self.packet_type = packet_type;
     }
 }

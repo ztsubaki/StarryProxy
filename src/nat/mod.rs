@@ -2,13 +2,10 @@ mod table;
 
 use crate::config;
 use crate::nat::table::ICMP_NAT_TABLE;
-use crate::packet::IpPacket;
+use crate::packet::Packet;
 use crate::queue::{PacketQueue, SOCKET_OUT_QUEUE, TUN_OUT_QUEUE};
 use crate::queue::{SOCKET_IN_QUEUE, TUN_IN_QUEUE};
 use log::{debug, info};
-use pnet::packet::MutablePacket;
-use pnet::packet::Packet;
-use pnet::packet::ipv4::MutableIpv4Packet;
 use std::net::Ipv4Addr;
 use tokio::time::{Duration, Instant, interval_at};
 

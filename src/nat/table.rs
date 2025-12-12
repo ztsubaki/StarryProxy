@@ -177,8 +177,8 @@ impl IdAllocator {
         if id == self.pre_id {
             return;
         }
-        let mut prev_id = self.prev[id as usize];
-        let mut next_id = self.next[id as usize];
+        let prev_id = self.prev[id as usize];
+        let next_id = self.next[id as usize];
         self.next[prev_id as usize] = next_id;
         self.prev[next_id as usize] = prev_id;
         self.prev[id as usize] = self.pre_id;

@@ -1,16 +1,16 @@
-use crate::packet::IpPacket;
+use crate::packet::Packet;
 use crate::queue::PacketQueue;
 use crate::raw_socket::RawSocketDevice;
 use crate::tun::TunDevice;
-use log::{debug, warn};
+use log::{trace, warn};
 use std::fmt::Display;
 use std::io;
 use std::sync::Arc;
 use tokio::join;
 
 pub trait InterfaceDevice {
-    async fn recv(&self) -> io::Result<IpPacket>;
-    async fn send(&self, packet: &IpPacket) -> io::Result<usize>;
+    async fn recv(&self) -> io::Result<Packet>;
+    async fn send(&self, packet: Packet) -> io::Result<usize>;
 }
 
 enum InterfaceType {
@@ -39,12 +39,8 @@ impl<T: InterfaceDevice> Interface<T> {
     async fn handle_output(&self, out_queue: Arc<PacketQueue>) {
         loop {
             let mut packet = out_queue.dequeue().await;
-            if let IpPacket::Ipv4(ref mut ipv4_pack) = packet {
-                ipv4_pack.set_ttl(ipv4_pack.get_ttl().saturating_sub(1));
-                let checksum = pnet::packet::ipv4::checksum(&ipv4_pack.to_immutable());
-                ipv4_pack.set_checksum(checksum);
-            }
-            match self.dev.send(&packet).await {
+            // TODO: change TTL, checksum, etc.
+            match self.dev.send(packet).await {
                 Ok(_size) => {}
                 Err(e) => {
                     warn!("Error sending packet: {}", e);
@@ -61,8 +57,15 @@ impl<T: InterfaceDevice> Interface<T> {
                     continue;
                 }
             };
-            if let IpPacket::Ipv4(ref ipv4_pack) = packet {
-                if ipv4_pack.get_ttl() == 0 {
+            match packet.l3_protocol {
+                crate::packet::L3Protocol::IPv4 => {
+                    //TODO: identify packet type and decide whether to enqueue or drop
+                }
+                crate::packet::L3Protocol::IPv6 => {
+                    trace!("IPv6 packet received, ignoring");
+                    continue;
+                }
+                crate::packet::L3Protocol::Unknown => {
                     continue;
                 }
             }

@@ -1,11 +1,11 @@
+use crate::packet::Packet;
 use log::info;
-use pnet::packet::ipv4::MutableIpv4Packet;
 
-pub fn handle_icmp(pkt: MutableIpv4Packet<'static>) -> MutableIpv4Packet<'static> {
+pub fn handle_icmp(pkt: Packet) -> Packet {
     info!(
-        "[ICMP] {} -> {} PASS",
-        pkt.get_source(),
-        pkt.get_destination()
+        "[ICMP] {:?} -> {:?} PASS",
+        pkt.get_origin_source(),
+        pkt.get_origin_destination()
     );
     // TODO: Implement ICMP handling logic here
     pkt

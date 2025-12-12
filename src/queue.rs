@@ -1,11 +1,11 @@
-use crate::packet::IpPacket;
+use crate::packet::Packet;
 use lazy_static::lazy_static;
 use std::sync::Arc;
 use tokio::sync::{RwLock, mpsc};
 
 pub struct PacketQueue {
-    tx: mpsc::UnboundedSender<IpPacket>,
-    rx: RwLock<mpsc::UnboundedReceiver<IpPacket>>,
+    tx: mpsc::UnboundedSender<Packet>,
+    rx: RwLock<mpsc::UnboundedReceiver<Packet>>,
 }
 
 impl PacketQueue {
@@ -17,11 +17,11 @@ impl PacketQueue {
         }
     }
 
-    pub async fn enqueue(&self, packet: IpPacket) {
+    pub async fn enqueue(&self, packet: Packet) {
         self.tx.send(packet).unwrap();
     }
 
-    pub async fn dequeue(&self) -> IpPacket {
+    pub async fn dequeue(&self) -> Packet {
         self.rx.write().await.recv().await.unwrap()
     }
 }

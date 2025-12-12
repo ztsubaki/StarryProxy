@@ -1,8 +1,7 @@
 use crate::config::BUFFER_SIZE;
 use crate::interface::InterfaceDevice;
-use crate::packet::IpPacket;
+use crate::packet::Packet;
 use ::tun::AsyncDevice;
-use pnet::packet::Packet;
 use std::cell::RefCell;
 use tokio::sync::Mutex;
 
@@ -35,25 +34,20 @@ impl TunDevice {
 }
 
 impl InterfaceDevice for TunDevice {
-    async fn recv(&self) -> std::io::Result<IpPacket> {
-        let rx_guard = self.rx_mutex.lock().await;
+    async fn recv(&self) -> std::io::Result<Packet> {
+        let _rx_guard = self.rx_mutex.lock().await;
         let nbytes = self
             .dev
             .recv(self.buffer.borrow_mut().as_mut_slice())
             .await?;
-        drop(rx_guard);
-        Ok(IpPacket::from_ip(&self.buffer.borrow()[..nbytes]))
+        Ok(Packet::new(&self.buffer.borrow()[..nbytes]))
     }
 
-    async fn send(&self, buffer: &IpPacket) -> std::io::Result<usize> {
-        let bytes = match buffer {
-            IpPacket::Ipv4(ipv4_pack) => ipv4_pack.packet(),
-            IpPacket::Ipv6(ipv6_pack) => ipv6_pack.packet(),
-            IpPacket::Other(raw_data) => raw_data.as_slice(),
-        };
-        let tx_guard = self.tx_mutex.lock().await;
-        let nbytes = self.dev.send(bytes).await?;
-        drop(tx_guard);
+    async fn send(&self, _buffer: Packet) -> std::io::Result<usize> {
+        //TODO: send packet
+        let bytes = vec![0u8; 0];
+        let _tx_guard = self.tx_mutex.lock().await;
+        let nbytes = self.dev.send(&bytes).await?;
         Ok(nbytes)
     }
 }
