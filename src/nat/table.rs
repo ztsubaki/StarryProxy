@@ -2,12 +2,12 @@ use lazy_static::lazy_static;
 use tokio::sync::RwLock;
 
 lazy_static! {
-    pub static ref TCP_NAT_TABLE: RwLock<TcpUdpNatTable> = RwLock::new(TcpUdpNatTable::new());
-    pub static ref UDP_NAT_TABLE: RwLock<TcpUdpNatTable> = RwLock::new(TcpUdpNatTable::new());
+    pub static ref TCP_NAT_TABLE: RwLock<TcpNatTable> = RwLock::new(TcpNatTable::new());
+    pub static ref UDP_NAT_TABLE: RwLock<IcmpNatTable> = RwLock::new(IcmpNatTable::new());
     pub static ref ICMP_NAT_TABLE: RwLock<IcmpNatTable> = RwLock::new(IcmpNatTable::new());
 }
 
-pub struct TcpUdpNatTable {
+pub struct TcpNatTable {
     src_to_port: std::collections::HashMap<(u8, u8, u8, u8, u16), u16>,
     port_to_entry: std::collections::HashMap<u16, NatEntry>,
     allocator: PortAllocator,
@@ -17,6 +17,8 @@ pub struct IcmpNatTable {
     id_to_entry: std::collections::HashMap<u16, NatEntry>,
     allocator: IdAllocator,
 }
+
+#[derive(Clone)]
 pub struct NatEntry {
     pub src_ip: (u8, u8, u8, u8),
     pub src_port: u16,
@@ -24,9 +26,9 @@ pub struct NatEntry {
     pub dst_port: u16,
 }
 
-impl TcpUdpNatTable {
+impl TcpNatTable {
     fn new() -> Self {
-        TcpUdpNatTable {
+        TcpNatTable {
             src_to_port: std::collections::HashMap::new(),
             port_to_entry: std::collections::HashMap::new(),
             allocator: PortAllocator::new(),
@@ -102,9 +104,10 @@ impl IcmpNatTable {
         self.allocator.update_vis(id);
         self.id_to_entry.get(&id)
     }
-    pub fn update_entry(&mut self, id: u16, dst_ip: (u8, u8, u8, u8)) {
+    pub fn update_entry(&mut self, id: u16, dst_ip: (u8, u8, u8, u8), dst_port: u16) {
         if let Some(entry) = self.id_to_entry.get_mut(&id) {
             entry.dst_ip = dst_ip;
+            entry.dst_port = dst_port;
         }
     }
     pub fn insert_entry(
@@ -112,13 +115,14 @@ impl IcmpNatTable {
         src_ip: (u8, u8, u8, u8),
         src_id: u16,
         dst_ip: (u8, u8, u8, u8),
+        dst_id: u16,
     ) -> u16 {
         let id = self.allocator.get_new();
         let entry = NatEntry {
             src_ip,
             src_port: src_id,
             dst_ip,
-            dst_port: src_id,
+            dst_port: dst_id,
         };
         self.src_to_id
             .insert((src_ip.0, src_ip.1, src_ip.2, src_ip.3, src_id), id);

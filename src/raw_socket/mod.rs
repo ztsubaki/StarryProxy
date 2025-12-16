@@ -1,8 +1,8 @@
 use crate::config::BUFFER_SIZE;
 use crate::interface::InterfaceDevice;
-use crate::packet::Packet;
-use libc::{AF_INET, IPPROTO_ICMP, SOCK_RAW, c_int, c_void, sockaddr_in, socklen_t};
-use log::{debug, info};
+use crate::packet::{self, Packet};
+use libc::{AF_INET, IPPROTO_ICMP, IPPROTO_UDP, SOCK_RAW, c_int, c_void, sockaddr_in, socklen_t};
+use log::{debug, info, trace};
 use std::cell::RefCell;
 use std::io::{self, Error, ErrorKind};
 use std::mem;
@@ -11,12 +11,9 @@ use tokio::io::unix::AsyncFd;
 use tokio::select;
 
 pub struct RawSocketDevice {
-    //    read_tcp_fd: RawSocketFd,
-    //    read_udp_fd: RawSocketFd,
-    read_icmp_fd: RawSocketFd,
-    write_fd: RawSocketFd,
-    //    tcp_buffer: RefCell<[u8; BUFFER_SIZE]>,
-    //    udp_buffer: RefCell<[u8; BUFFER_SIZE]>,
+    udp_fd: RawSocketFd,
+    icmp_fd: RawSocketFd,
+    udp_buffer: RefCell<[u8; BUFFER_SIZE]>,
     icmp_buffer: RefCell<[u8; BUFFER_SIZE]>,
 }
 
@@ -31,10 +28,7 @@ impl RawSocketFd {
             return Err(Error::last_os_error());
         }
         RawSocketFd::set_nonblocking(fd)?;
-        if protocol == libc::IPPROTO_ICMP {
-            //RawSocketFd::set_ip_hdrincl(fd)?;
-            RawSocketFd::set_fwmark(fd)?;
-        }
+        RawSocketFd::set_fwmark(fd)?;
         Ok(RawSocketFd {
             fd: AsyncFd::new(fd)?,
         })
@@ -118,7 +112,7 @@ impl RawSocketFd {
         }
     }
 
-    async fn send_raw(&self, buffer: &[u8], dest_addr: u32) -> io::Result<usize> {
+    async fn send_raw(&self, buffer: &[u8], dest_addr: u32, dest_port: u16) -> io::Result<usize> {
         loop {
             let mut guard = self.fd.writable().await?;
 
@@ -128,6 +122,7 @@ impl RawSocketFd {
                 let mut addr: sockaddr_in = unsafe { mem::zeroed() };
                 addr.sin_family = libc::AF_INET as u16;
                 addr.sin_addr.s_addr = dest_addr;
+                addr.sin_port = dest_port.to_be();
 
                 let ret = unsafe {
                     libc::sendto(
@@ -168,18 +163,13 @@ impl Drop for RawSocketFd {
 
 impl RawSocketDevice {
     pub fn new() -> io::Result<Self> {
-        //        let read_tcp_fd = RawSocketFd::new(libc::IPPROTO_TCP)?;
-        let write_fd = RawSocketFd::new(libc::IPPROTO_ICMP)?;
-        //        let read_udp_fd = RawSocketFd::new(libc::IPPROTO_UDP)?;
-        let read_icmp_fd = RawSocketFd::new(libc::IPPROTO_ICMP)?;
+        let icmp_fd = RawSocketFd::new(libc::IPPROTO_ICMP)?;
+        let udp_fd = RawSocketFd::new(libc::IPPROTO_UDP)?;
 
         Ok(RawSocketDevice {
-            //            read_tcp_fd,
-            //            read_udp_fd,
-            read_icmp_fd,
-            write_fd,
-            //            tcp_buffer: RefCell::new([0u8; BUFFER_SIZE]),
-            //            udp_buffer: RefCell::new([0u8; BUFFER_SIZE]),
+            icmp_fd,
+            udp_fd,
+            udp_buffer: RefCell::new([0u8; BUFFER_SIZE]),
             icmp_buffer: RefCell::new([0u8; BUFFER_SIZE]),
         })
     }
@@ -187,23 +177,19 @@ impl RawSocketDevice {
 
 impl InterfaceDevice for RawSocketDevice {
     async fn recv(&self) -> io::Result<Packet> {
-        //        let mut tcp_buffer = self.tcp_buffer.borrow_mut();
-        //        let mut udp_buffer = self.udp_buffer.borrow_mut();
+        let mut udp_buffer = self.udp_buffer.borrow_mut();
         let mut icmp_buffer = self.icmp_buffer.borrow_mut();
         let (nbytes, proto) = select! {
-        //            result = self.read_tcp_fd.recv_raw(&mut tcp_buffer[..]) => (result?,IPPROTO_TCP),
-        //            result = self.read_udp_fd.recv_raw(&mut udp_buffer[..]) => (result?,IPPROTO_UDP),
-                    result = self.read_icmp_fd.recv_raw(&mut icmp_buffer[..]) => (result?,IPPROTO_ICMP),
-
-                };
+            result = self.udp_fd.recv_raw(&mut udp_buffer[..]) => (result?,IPPROTO_UDP),
+            result = self.icmp_fd.recv_raw(&mut icmp_buffer[..]) => (result?,IPPROTO_ICMP),
+        };
         if nbytes == 0 {
             return Err(Error::new(ErrorKind::UnexpectedEof, "Received 0 bytes"));
         }
 
         let packet = match proto {
-            //            IPPROTO_TCP => IpPacket::from_ip(&tcp_buffer[..nbytes]),
-            //            IPPROTO_UDP => IpPacket::from_ip(&udp_buffer[..nbytes]),
             IPPROTO_ICMP => Packet::new(&icmp_buffer[..nbytes]),
+            IPPROTO_UDP => Packet::new(&udp_buffer[..nbytes]),
             _ => unreachable!(),
         };
         Ok(packet)
@@ -216,11 +202,32 @@ impl InterfaceDevice for RawSocketDevice {
             | ((destination.1 as u32) << 8)
             | ((destination.2 as u32) << 16)
             | ((destination.3 as u32) << 24);
-        let nbytes = self
-            .write_fd
-            .send_raw(packet.get_payload(), dest_ip)
-            .await?;
-        Ok(nbytes)
+        match packet.l4_protocol {
+            crate::packet::L4Protocol::UDP => {
+                let nbytes = self
+                    .udp_fd
+                    .send_raw(
+                        packet.get_payload(),
+                        dest_ip,
+                        packet.get_nat_destination().unwrap().1,
+                    )
+                    .await?;
+                Ok(nbytes)
+            }
+            crate::packet::L4Protocol::ICMP => {
+                let nbytes = self
+                    .icmp_fd
+                    .send_raw(packet.get_payload(), dest_ip, 0)
+                    .await?;
+                Ok(nbytes)
+            }
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "RawSocketDevice only supports ICMP and UDP",
+                ));
+            }
+        }
     }
 }
 

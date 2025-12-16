@@ -4,7 +4,9 @@ mod ipv6;
 mod tcp;
 mod udp;
 
-use std::fmt::Display;
+use crate::rule::Action;
+use std::os::unix::io::AsRawFd;
+use std::{fmt::Display, io};
 
 impl Display for Packet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -155,6 +157,7 @@ pub struct Packet {
     source_changed: bool,
     destination_changed: bool,
     identifier_changed: bool,
+    action: Action,
 }
 
 #[allow(unused)]
@@ -224,6 +227,7 @@ impl Packet {
             source_changed: false,
             destination_changed: false,
             identifier_changed: false,
+            action: Action::Drop,
         }
     }
     pub fn new(data: &[u8]) -> Self {
@@ -485,5 +489,49 @@ impl Packet {
     }
     pub fn get_type(&self) -> PacketType {
         self.packet_type
+    }
+    pub fn set_action(&mut self, action: Action) {
+        self.action = action;
+    }
+    pub fn get_action(&self) -> Action {
+        self.action
+    }
+    pub fn check_local_ip(
+        &self,
+        dst_ip: (u8, u8, u8, u8),
+        dst_port: u16,
+    ) -> io::Result<(u8, u8, u8, u8)> {
+        let socket = socket2::Socket::new(
+            socket2::Domain::IPV4,
+            socket2::Type::DGRAM,
+            Some(socket2::Protocol::ICMPV4),
+        )?;
+        let fd = socket.as_raw_fd();
+        let fwmark: u32 = 0x7F;
+        let ret = unsafe {
+            libc::setsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_MARK,
+                &fwmark as *const _ as *const libc::c_void,
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        socket.connect(&socket2::SockAddr::from(std::net::SocketAddrV4::new(
+            std::net::Ipv4Addr::new(dst_ip.0, dst_ip.1, dst_ip.2, dst_ip.3),
+            dst_port,
+        )))?;
+        match socket.local_addr()?.as_socket_ipv4() {
+            Some(addr) => {
+                let ip = addr.ip().octets();
+                return Ok((ip[0], ip[1], ip[2], ip[3]));
+            }
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::Other,
+                    "Failed to get local address",
+                ));
+            }
+        }
     }
 }

@@ -1,9 +1,10 @@
+use crate::packet;
 use crate::packet::Packet;
 use crate::packet::PacketType;
 use crate::queue::PacketQueue;
 use crate::raw_socket::RawSocketDevice;
 use crate::tun::TunDevice;
-use log::{trace, warn};
+use log::{debug, trace, warn};
 use std::fmt::Display;
 use std::io;
 use std::sync::Arc;
@@ -60,20 +61,50 @@ impl<T: InterfaceDevice> Interface<T> {
             match packet.l3_protocol {
                 crate::packet::L3Protocol::IPv4 => {
                     if packet.get_ttl() == 0 {
+                        warn!("Received packet with TTL=0, is this a loop?");
                         continue;
                     }
                     let mut packet_type = PacketType::Other;
                     match packet.l4_protocol {
-                        crate::packet::L4Protocol::TCP => {
-                            trace!("TCP packet received");
-                            //TODO: handle TCP packets
-                            continue;
-                        }
-                        crate::packet::L4Protocol::UDP => {
-                            trace!("UDP packet received");
-                            //TODO: handle UDP packets
-                            continue;
-                        }
+                        crate::packet::L4Protocol::TCP => match self.kind {
+                            InterfaceType::Tun => {
+                                if !crate::utils::is_tun_address(
+                                    packet.get_origin_destination().unwrap().0,
+                                ) {
+                                    packet_type = crate::packet::PacketType::TcpOutput;
+                                } else if crate::utils::is_tun_address(
+                                    packet.get_origin_source().unwrap().0,
+                                ) && (packet.get_origin_destination().unwrap().0.3 & 0x03
+                                    == 1)
+                                    && (packet.get_origin_source().unwrap().0.3 & 0x03 == 2)
+                                {
+                                    packet_type = crate::packet::PacketType::TcpInput;
+                                }
+                            }
+                            InterfaceType::RawSocket => {
+                                unreachable!(
+                                    "TCP packets should not be received on RawSocket interface"
+                                );
+                            }
+                        },
+                        crate::packet::L4Protocol::UDP => match self.kind {
+                            InterfaceType::Tun => {
+                                if !crate::utils::is_tun_address(
+                                    packet.get_origin_destination().unwrap().0,
+                                ) {
+                                    packet_type = crate::packet::PacketType::UdpOutput;
+                                }
+                            }
+                            InterfaceType::RawSocket => {
+                                if !crate::utils::is_tun_address(
+                                    packet.get_origin_source().unwrap().0,
+                                ) && !crate::utils::is_tun_address(
+                                    packet.get_origin_destination().unwrap().0,
+                                ) {
+                                    packet_type = crate::packet::PacketType::UdpInput;
+                                }
+                            }
+                        },
                         crate::packet::L4Protocol::ICMP => match self.kind {
                             InterfaceType::Tun => {
                                 if packet.is_icmp_echo_request()
@@ -98,7 +129,10 @@ impl<T: InterfaceDevice> Interface<T> {
                             }
                         },
                         crate::packet::L4Protocol::Unknown => {
-                            trace!("Unknown L4 protocol packet received, ignoring");
+                            trace!(
+                                "Unknown or wrong L4 packet received on {}, ignoring",
+                                self.kind
+                            );
                             continue;
                         }
                     }
